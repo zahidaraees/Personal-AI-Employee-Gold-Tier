@@ -1,6 +1,9 @@
 """
 Gmail watcher – polls the Gmail API for new unread messages and emits
 a `new_email` WatcherEvent for each one.
+
+Gold Tier fix: seen_ids are persisted via core.memory so restart no longer
+causes duplicate event processing.
 """
 
 from __future__ import annotations
@@ -13,6 +16,9 @@ from utils.logger import logger
 from utils.retry_handler import with_retry
 from watchers.base_watcher import BaseWatcher
 from config import GMAIL_CREDENTIALS_FILE, GMAIL_TOKEN_FILE, GMAIL_POLL_INTERVAL
+from core.memory import memory
+
+_MEMORY_NS = "gmail_seen_ids"
 
 __all__ = ["GmailWatcher"]
 
@@ -37,7 +43,8 @@ class GmailWatcher(BaseWatcher):
     def __init__(self, queue: Queue) -> None:
         super().__init__(queue)
         self._service = None
-        self._seen_ids: set[str] = set()
+        # Load persisted seen IDs so restarts don't re-process old emails
+        self._seen_ids: set = memory.load_seen_ids(_MEMORY_NS)
 
     # ── Auth ─────────────────────────────────────────────────────────────────
 
@@ -101,6 +108,7 @@ class GmailWatcher(BaseWatcher):
                 "snippet": msg.get("snippet", ""),
             })
             self._seen_ids.add(msg_id)
+            memory.add_seen_id(_MEMORY_NS, msg_id)  # persist immediately
 
         return emails
 

@@ -1,0 +1,1 @@
+"""Gold Tier external integrations."""
