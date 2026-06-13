@@ -151,6 +151,31 @@ async def _dispatch(method: str, params: Dict[str, Any]) -> Any:  # noqa: C901
         )
         return {"draft_file": str(path)}
 
+    # ── Social publishing pipeline ────────────────────────────────────────────
+    elif method == "queue_social_post":
+        from skills.social_publisher import create_and_queue_post
+        results = create_and_queue_post(
+            topic=params["topic"],
+            post_type=params.get("post_type", "marketing"),
+            key_points=params.get("key_points", ""),
+            platforms=params.get("platforms", None),
+        )
+        return {"results": {k: {kk: str(vv) for kk, vv in v.items()} for k, v in results.items()}}
+
+    elif method == "get_social_summary":
+        platform = params.get("platform", "twitter")
+        period = params.get("period", "weekly")
+        if platform == "facebook":
+            from integrations.facebook_client import generate_facebook_summary
+            path = generate_facebook_summary(period=period)
+        elif platform == "instagram":
+            from integrations.instagram_client import generate_instagram_summary
+            path = generate_instagram_summary(period=period)
+        else:
+            from integrations.twitter_client import generate_twitter_summary
+            path = generate_twitter_summary(period=period)
+        return {"summary_file": str(path)}
+
     # ── Xero ──────────────────────────────────────────────────────────────────
     elif method == "sync_xero_accounts":
         path = x["sync_xero_accounts"]()

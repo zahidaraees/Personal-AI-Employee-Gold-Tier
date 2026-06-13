@@ -58,6 +58,7 @@ from skills.social_media import (
     draft_twitter_post,
     post_weekly_social_summary,
 )
+from skills.social_publisher import create_and_queue_post, process_approved_social_posts
 
 # ── Audit ─────────────────────────────────────────────────────────────────────
 from audit.business_audit import run_business_audit
@@ -145,6 +146,15 @@ def _register_all_tools() -> None:
     def _ceo_briefing(decision, event):
         generate_ceo_briefing()
 
+    def _queue_social_post(decision, event):
+        details = decision.get("details", {})
+        create_and_queue_post(
+            topic=details.get("topic", decision.get("summary", "Business Update")),
+            post_type=details.get("post_type", "marketing"),
+            key_points=details.get("key_points", ""),
+            platforms=details.get("platforms", None),
+        )
+
     register_tool("log_only", _log_only)
     register_tool("create_plan", _create_plan)
     register_tool("update_dashboard", _update_dashboard)
@@ -158,6 +168,7 @@ def _register_all_tools() -> None:
     register_tool("send_xero_invoice", _xero_invoice)
     register_tool("sync_xero_accounts", _xero_sync)
     register_tool("generate_ceo_briefing", _ceo_briefing)
+    register_tool("queue_social_post", _queue_social_post)
 
 
 # ── Approved-task re-executor ─────────────────────────────────────────────────
@@ -166,6 +177,7 @@ def _watch_approved_dir(stop_event: threading.Event) -> None:
     """
     Close the approval loop: poll Vault/Approved/ and re-execute any
     tasks that were approved since last check.
+    Also processes POST_*.md files via the social publisher pipeline.
     """
     APPROVED_DIR = VAULT_DIR / "Approved"
     DONE_DIR = VAULT_DIR / "Done"
@@ -176,8 +188,20 @@ def _watch_approved_dir(stop_event: threading.Event) -> None:
 
     while not stop_event.is_set():
         try:
+            # ── Process approved social posts first ───────────────────────────
+            try:
+                published = process_approved_social_posts()
+                if published:
+                    logger.info(f"[approval_loop] Published {len(published)} social post(s).")
+            except Exception as exc:
+                logger.error(f"[approval_loop] Social post processing error: {exc}")
+
+            # ── Process all other approved tasks ──────────────────────────────
             for md_file in APPROVED_DIR.glob("*.md"):
                 if md_file.name in seen:
+                    continue
+                # Social posts handled above -- skip here
+                if md_file.name.startswith("POST_"):
                     continue
                 seen.add(md_file.name)
                 logger.info(f"[approval_loop] Re-executing approved task: {md_file.name}")
@@ -192,7 +216,6 @@ def _watch_approved_dir(stop_event: threading.Event) -> None:
                         "details": details,
                     }
                     route_action(decision, event=None)
-                    # Move to Done
                     (DONE_DIR / md_file.name).write_text(
                         md_file.read_text(encoding="utf-8"), encoding="utf-8"
                     )
@@ -202,7 +225,7 @@ def _watch_approved_dir(stop_event: threading.Event) -> None:
                     logger.error(f"[approval_loop] Error re-executing {md_file.name}: {exc}")
         except Exception as exc:
             logger.error(f"[approval_loop] Poll error: {exc}")
-        stop_event.wait(15)  # Poll every 15 seconds
+        stop_event.wait(15)
 
 
 # ── Scheduler ─────────────────────────────────────────────────────────────────
@@ -222,6 +245,10 @@ def _setup_scheduler() -> None:
     schedule.every().friday.at("17:00").do(post_weekly_social_summary)
     logger.info("[scheduler] Weekly social summary scheduled: Friday 17:00")
 
+    # Every Monday 09:00 — generate weekly social performance summaries
+    schedule.every().monday.at("09:00").do(_scheduled_social_summaries)
+    logger.info("[scheduler] Social summaries scheduled: Monday 09:00")
+
     # Daily 07:00 — dashboard refresh
     schedule.every().day.at("07:00").do(update_dashboard)
     logger.info("[scheduler] Dashboard refresh scheduled: daily 07:00")
@@ -237,6 +264,23 @@ def _scheduled_ceo_briefing() -> None:
         generate_ceo_briefing()
     except Exception as exc:
         logger.error(f"[scheduler] CEO briefing failed: {exc}")
+
+
+def _scheduled_social_summaries() -> None:
+    """Generate weekly summaries for all three platforms every Monday."""
+    logger.info("[scheduler] Generating weekly social media summaries...")
+    from integrations.facebook_client import generate_facebook_summary
+    from integrations.instagram_client import generate_instagram_summary
+    from integrations.twitter_client import generate_twitter_summary
+    for fn, name in [
+        (generate_facebook_summary, "Facebook"),
+        (generate_instagram_summary, "Instagram"),
+        (generate_twitter_summary, "Twitter"),
+    ]:
+        try:
+            fn(period="weekly")
+        except Exception as exc:
+            logger.error(f"[scheduler] {name} weekly summary failed: {exc}")
 
 
 def _drain_persistent_queue() -> None:

@@ -73,3 +73,7 @@ MCP_PORT: int = int(os.getenv("MCP_PORT", "8765"))
 
 # ── Sandbox / dry-run ─────────────────────────────────────────────────────────
 DRY_RUN: bool = os.getenv("DRY_RUN", "false").lower() in ("1", "true", "yes")
+
+# ── Social publishing mode ─────────────────────────────────────────────────────
+# When True, social posts publish immediately without waiting for Vault approval
+SOCIAL_AUTO_APPROVE: bool = os.getenv("SOCIAL_AUTO_APPROVE", "false").lower() in ("1", "true", "yes")
